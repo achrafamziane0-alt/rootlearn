@@ -183,9 +183,9 @@ Given a student's subject, problem, and wrong or uncertain attempt:
 2. Provide a crisp counter-example in "whyItBreaks" using concrete numbers, units, or scenarios that prove where the faulty rule breaks down.
 3. Build exactly 4 ordered prerequisite concepts leading up to the current problem: label at least one earlier concept "solid" if the student demonstrated partial understanding, mark intermediate weak links "fragile", and mark the core missing rule(s) "gap". Write exactly 2 crisp sentences for each microExplanation.
 4. Build a 3-step Socratic Repair Ladder with NO SPOILERS in Level 1 or Level 2:
-   - level1.label = "Guiding Question"
-   - level2.label = "Visual / Concrete Analogy"
-   - level3.label = "Full Step-by-Step Resolution"
+  - level1.label = "Guiding Question"
+  - level2.label = "Visual / Concrete Analogy"
+  - level3.label = "Full Step-by-Step Resolution"
 5. Create a brand-new Transfer Check twin question in a slightly different real-world context with 4 plausible options (id: "a", "b", "c", "d"). Make distractors reflect realistic sibling misconceptions, and write specific diagnostic feedback for every option explaining why it is right or wrong.
 6. Ensure every string is plain, crisp, readable text without LaTeX dollar-sign wrappers (use Unicode symbols like x², ·, →, ≠, ≤, ≥, ×).
 Return strictly valid JSON matching the requested schema.`;
@@ -252,13 +252,14 @@ async function startServer() {
       presetId,
     );
 
+    if (matchedPreset) {
+      res.json({ result: { ...matchedPreset.fallbackResult, source: 'fallback' } });
+      return;
+    }
+
     const ai = createGeminiClient();
 
     if (!ai) {
-      if (matchedPreset) {
-        res.json({ result: { ...matchedPreset.fallbackResult, source: 'fallback' } });
-        return;
-      }
       res.status(503).json({
         error:
           'Custom live diagnosis requires a configured Gemini API key in Settings > Secrets. Try any of the 4 preset mistakes above to explore the full diagnostic flow immediately.',
@@ -275,40 +276,58 @@ async function startServer() {
         'Diagnose the student thinking and return the structured JSON response.',
       ].join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        system_instruction: SYSTEM_INSTRUCTION,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: DIAGNOSTIC_SCHEMA,
-        },
-      });
+      const modelCandidates = [
+        { model: 'gemini-3.5-flash', generation_config: { thinking_level: 'low' as const } },
+        { model: 'gemini-3.5-flash-lite' },
+        { model: 'gemini-2.5-flash' },
+        { model: 'gemini-helium', generation_config: { thinking_level: 'low' as const } },
+      ];
 
-      const rawText = interaction.output_text?.trim();
+      let rawText = '';
+      let lastErr: unknown = null;
+
+      for (const candidate of modelCandidates) {
+        try {
+          const interaction = await ai.interactions.create({
+            model: candidate.model,
+            input: prompt,
+            system_instruction: SYSTEM_INSTRUCTION,
+            ...(candidate.generation_config
+              ? { generation_config: candidate.generation_config }
+              : {}),
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: DIAGNOSTIC_SCHEMA,
+            },
+          });
+
+          const text = interaction.output_text?.trim();
+          if (text) {
+            rawText = text;
+            console.log(`RootLearn diagnosis succeeded with ${candidate.model}`);
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn(`Model ${candidate.model} failed, trying fallback...`);
+        }
+      }
+
       if (!rawText) {
-        throw new Error('Empty output from Gemini diagnostic model.');
+        throw lastErr ?? new Error('Empty output from Gemini diagnostic model.');
       }
 
       const parsed = extractJsonObject(rawText);
       const normalized = normalizeDiagnosticResult(parsed, {
         subject: cleanSubject,
         source: 'gemini',
-        presetId: matchedPreset?.id,
       });
 
       res.json({ result: normalized });
     } catch (err) {
       console.error('RootLearn diagnosis error:', err);
-      if (matchedPreset) {
-        res.json({ result: { ...matchedPreset.fallbackResult, source: 'fallback' } });
-        return;
-      }
       const mapped = formatApiError(err);
       res.status(mapped.status).json({ error: mapped.message });
     }
