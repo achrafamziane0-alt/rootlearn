@@ -1,0 +1,6 @@
+{
+  "name": "RootLearn",
+  "description": "An AI diagnostic learning engine that uncovers student misconceptions, maps missing prerequisites, guides Socratic repair, and verifies mastery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
